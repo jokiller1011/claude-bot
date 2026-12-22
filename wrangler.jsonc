@@ -1,5 +1,5 @@
 {
-  "name": "port-ai-bot",
+  "name": "claude-bot",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
   "keep_vars": true,
