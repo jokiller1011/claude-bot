@@ -2,7 +2,10 @@ import { DurableObject } from "cloudflare:workers";
 
 const PORT = "https://theport.app";
 const MAX_PER_HOUR = 30;
-const MAX_PER_DAY = 300;
+const MAX_PER_DAY = 90; // keeps within the free Workers AI allowance
+const ON_MINUTES = 10;
+const OFF_MINUTES = 5;
+const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 export default {
   async scheduled(event, env, ctx) {
@@ -39,6 +42,13 @@ export class PortBot extends DurableObject {
     if (env.BOT_ENABLED === "false") return "switched off";
     if (!env.PORT_USERNAME || !env.PORT_PASSWORD || !env.CHANNEL_ID) {
       return "missing PORT_USERNAME, PORT_PASSWORD or CHANNEL_ID";
+    }
+
+    // 10 minutes on, 5 minutes off. Nothing is marked read while resting.
+    const cycle = (ON_MINUTES + OFF_MINUTES) * 60000;
+    const into = Date.now() % cycle;
+    if (into >= ON_MINUTES * 60000) {
+      return `resting, back in ${Math.ceil((cycle - into) / 60000)} min`;
     }
 
     const path = `/api/channels/${env.CHANNEL_ID}/messages`;
@@ -162,7 +172,7 @@ export class PortBot extends DurableObject {
   }
 
   async think(history) {
-    return this.env.ANTHROPIC_API_KEY ? this.askClaude(history) : this.askPollinations(history);
+    return this.env.ANTHROPIC_API_KEY ? this.askClaude(history) : this.askWorkersAI(history);
   }
 
   async askClaude(history) {
@@ -187,32 +197,17 @@ export class PortBot extends DurableObject {
     return { text, model: "Claude Haiku 5.5" };
   }
 
-  async askPollinations(history) {
-    const key = this.env.POLLINATIONS_KEY;
-    const model = key ? this.env.AI_MODEL || "openai/gpt-6-luna" : "openai";
-    const label = key ? model.split("/").pop() : "GPT";
-    const headers = { "Content-Type": "application/json" };
-    if (key) headers.Authorization = "Bearer " + key;
-
-    const res = await fetch(
-      key ? "https://gen.pollinations.ai/v1/chat/completions" : "https://text.pollinations.ai/openai",
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model,
-          messages: [
-            {
-              role: "system",
-              content: this.rules(`You run on ${label}. You are not Claude and not made by Anthropic; say so if asked.`),
-            },
-            { role: "user", content: history },
-          ],
-        }),
-      }
-    );
-    if (!res.ok) throw new Error("AI returned " + res.status);
-    const json = await res.json();
-    return { text: json.choices?.[0]?.message?.content || "", model: label };
+  async askWorkersAI(history) {
+    const out = await this.env.AI.run(MODEL, {
+      max_tokens: 250,
+      messages: [
+        {
+          role: "system",
+          content: this.rules("You run on Llama 3.3. You are not Claude and not made by Anthropic; say so if asked."),
+        },
+        { role: "user", content: history },
+      ],
+    });
+    return { text: String(out.response || ""), model: "Llama 3.3" };
   }
 }
