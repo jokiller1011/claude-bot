@@ -118,7 +118,6 @@ export class PortBot extends DurableObject {
     const clean = text
       .replace(/(https?:\/\/|www\.)\S+/gi, "[link removed]")
       .replace(/\b[\w-]+\.(com|net|org|app|dev|io|xyz|gg)\b\S*/gi, "[link removed]")
-      .replace(/@/g, "")
       .trim()
       .slice(0, 600);
 
