@@ -1,0 +1,12 @@
+{
+  "name": "port-ai-bot",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "keep_vars": true,
+  "triggers": { "crons": ["* * * * *"] },
+  "durable_objects": {
+    "bindings": [{ "name": "BOT", "class_name": "PortBot" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PortBot"] }],
+  "observability": { "enabled": true }
+}
