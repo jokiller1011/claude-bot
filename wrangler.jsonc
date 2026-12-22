@@ -3,6 +3,7 @@
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
   "keep_vars": true,
+  "ai": { "binding": "AI" },
   "triggers": { "crons": ["* * * * *"] },
   "durable_objects": {
     "bindings": [{ "name": "BOT", "class_name": "PortBot" }]
