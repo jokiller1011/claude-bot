@@ -7,6 +7,14 @@ const ON_MINUTES = 15;
 const OFF_MINUTES = 5;
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
+// Times in the status are shown in US Central time
+const clock = (ms) =>
+  new Date(Math.round(ms / 60000) * 60000).toLocaleTimeString("en-US", {
+    timeZone: "America/Chicago",
+    hour: "numeric",
+    minute: "2-digit",
+  }) + " CT";
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(env.BOT.get(env.BOT.idFromName("main")).tick());
@@ -49,9 +57,11 @@ export class PortBot extends DurableObject {
     const into = Date.now() % cycle;
     if (into >= ON_MINUTES * 60000) {
       this.goOffline();
+      await this.setStatus(`Resting, back at ${clock(Date.now() + cycle - into)}`);
       return `resting, back in ${Math.ceil((cycle - into) / 60000)} min`;
     }
 
+    await this.setStatus(`Online until ${clock(Date.now() + ON_MINUTES * 60000 - into)}`);
     const results = await this.joinServers();
     // A problem going online should never stop replies
     results.unshift(await this.goOnline().catch((err) => "online failed: " + err.message));
@@ -70,6 +80,17 @@ export class PortBot extends DurableObject {
       }
     }
     return results.join(" | ");
+  }
+
+  // Only sends when the text changes. A failure here never stops replies.
+  async setStatus(status) {
+    if ((await this.ctx.storage.get("statusText")) === status) return;
+    try {
+      await this.api("/api/me", { status }, true, "PATCH");
+      await this.ctx.storage.put("statusText", status);
+    } catch (err) {
+      console.log("status failed: " + err.message);
+    }
   }
 
   // The Port shows an account as online while it holds a live connection
@@ -232,6 +253,9 @@ export class PortBot extends DurableObject {
 
     const clean = text
       .replace(/\(unofficial AI bot[^)]*\)|\(AI bot[^)]*\)/gi, "")
+      .replace(/(https?:\/\/|www\.)\S+/gi, "[link removed]")
+      .replace(/\b[\w-]+\.(com|net|org|app|dev|io|xyz|gg)\b\S*/gi, "[link removed]")
+      .replace(/@(everyone|here)\b/gi, "$1")
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 200);
@@ -257,16 +281,16 @@ export class PortBot extends DurableObject {
   }
 
   // body: leave out for GET, null for an empty POST
-  async api(path, body, retry = true) {
+  async api(path, body, retry = true, method) {
     const token = (await this.ctx.storage.get("token")) || (await this.login());
     const res = await fetch(PORT + path, {
-      method: body !== undefined ? "POST" : "GET",
+      method: method || (body !== undefined ? "POST" : "GET"),
       headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Origin: PORT },
       body: body && JSON.stringify(body),
     });
     if (res.status === 401 && retry) {
       await this.ctx.storage.delete("token");
-      return this.api(path, body, false);
+      return this.api(path, body, false, method);
     }
     if (!res.ok) throw new Error(`The Port returned ${res.status}`);
     return res.json();
