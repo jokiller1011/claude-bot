@@ -48,10 +48,13 @@ export class PortBot extends DurableObject {
     const cycle = (ON_MINUTES + OFF_MINUTES) * 60000;
     const into = Date.now() % cycle;
     if (into >= ON_MINUTES * 60000) {
+      this.goOffline();
       return `resting, back in ${Math.ceil((cycle - into) / 60000)} min`;
     }
 
     const results = await this.joinServers();
+    // A problem going online should never stop replies
+    results.unshift(await this.goOnline().catch((err) => "online failed: " + err.message));
     for (const id of env.CHANNEL_ID.split(",").map((c) => c.trim()).filter(Boolean)) {
       const until = (await store.get("skip:" + id)) || 0;
       if (Date.now() < until) {
@@ -67,6 +70,75 @@ export class PortBot extends DurableObject {
       }
     }
     return results.join(" | ");
+  }
+
+  // The Port shows an account as online while it holds a live connection
+  async goOnline() {
+    if (this.ws && this.ws.readyState === 1) return `online (${this.subscribed} live channels)`;
+
+    const myToken = (await this.ctx.storage.get("token")) || (await this.login());
+    const data = await this.api("/api/guilds");
+    const guilds = Array.isArray(data) ? data : data.guilds || data.items || [];
+    const names = guilds.map((g) => g.presenceChannel || `guild:${g.id}:presence`);
+
+    const tokens = names.length ? (await this.api("/api/realtime/token", { channels: names })).tokens || {} : {};
+    const member = "member:" + (await this.ctx.storage.get("myId"));
+    tokens[member] = (await this.api("/api/realtime/token", { channel: member })).token;
+
+    const res = await fetch(PORT + "/connection/websocket", { headers: { Upgrade: "websocket", Origin: PORT } });
+    const ws = res.webSocket;
+    if (!ws) throw new Error("live connection refused " + res.status);
+    ws.accept();
+    this.subscribed = 0;
+
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        ws.close(1000);
+        reject(new Error("live connection timed out"));
+      }, 10000);
+      const fail = (message) => {
+        clearTimeout(timer);
+        reject(new Error(message));
+      };
+
+      ws.addEventListener("close", (e) => {
+        if (this.ws === ws) this.ws = null;
+        fail(`live connection closed ${e.code} ${e.reason}`);
+      });
+
+      ws.addEventListener("message", (event) => {
+        for (const line of String(event.data).split("\n").filter(Boolean)) {
+          const msg = JSON.parse(line);
+          if (!Object.keys(msg).length) {
+            ws.send("{}"); // answer the server's ping
+          } else if (msg.id === 1 && msg.error) {
+            if (msg.error.code === 109) this.ctx.storage.delete("token"); // expired
+            ws.close(1000);
+            fail(`sign-in refused ${msg.error.code} ${msg.error.message}`);
+          } else if (msg.id === 1) {
+            clearTimeout(timer);
+            Object.entries(tokens).forEach(([channel, token], i) =>
+              ws.send(JSON.stringify({ id: i + 2, subscribe: { channel, token } }))
+            );
+            this.ws = ws;
+            resolve();
+          } else if (msg.id && msg.subscribe) {
+            this.subscribed++;
+          } else if (msg.id && msg.error) {
+            console.log(`subscribe refused ${msg.error.code} ${msg.error.message}`);
+          }
+        }
+      });
+
+      ws.send(JSON.stringify({ id: 1, connect: { token: myToken, name: "js" } }));
+    });
+
+    return "online (just connected)";
+  }
+
+  goOffline() {
+    this.ws?.close(1000);
+    this.ws = null;
   }
 
   // Joins each public server listed in JOIN_SERVERS once, and reports its channel IDs
