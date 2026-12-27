@@ -5,7 +5,7 @@ const MAX_PER_HOUR = 50;
 const MAX_PER_DAY = 200; // keeps within the free Workers AI allowance
 const ON_MINUTES = 15;
 const OFF_MINUTES = 5;
-const MODEL = "anthropic/claude-haiku-5.5";
+const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 // Times in the status are shown in US Central time
 const clock = (ms) =>
