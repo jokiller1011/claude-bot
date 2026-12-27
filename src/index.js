@@ -5,7 +5,7 @@ const MAX_PER_HOUR = 50;
 const MAX_PER_DAY = 200; // keeps within the free Workers AI allowance
 const ON_MINUTES = 15;
 const OFF_MINUTES = 5;
-const MODEL = "@cf/anthropic/claude-sonnet-5.6";
+const MODEL = "@cf/openai/gpt-oss-120b";
 
 // Times in the status are shown in US Central time
 const clock = (ms) =>
