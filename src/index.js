@@ -6,6 +6,7 @@ const MAX_PER_DAY = 200; // keeps within the free Workers AI allowance
 const ON_MINUTES = 15;
 const OFF_MINUTES = 5;
 const MAX_JOINS_PER_DAY = 10;
+const VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"; // used when there is a picture
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 // Times in the status are shown in US Central time
@@ -381,9 +382,14 @@ export class PortBot extends DurableObject {
 
     this.servers = await this.openServers().catch(() => []);
 
+    // Pictures on this message, or else on the same person's message just before it
+    const previous = list.filter((m) => BigInt(m.id) < BigInt(mention.id)).pop();
+    let images = await this.getImages(mention);
+    if (!images.length && previous?.author?.id === mention.author?.id) images = await this.getImages(previous);
+
     let text, model;
     try {
-      ({ text, model } = await this.think(history));
+      ({ text, model } = await this.think(history, images));
     } catch (err) {
       // Tell the chat the bot reached The Port but not the AI (at most once per 10 minutes)
       const lastNotice = (await store.get("lastNotice")) || 0;
@@ -468,11 +474,34 @@ export class PortBot extends DurableObject {
     );
   }
 
-  async think(history) {
-    return this.env.ANTHROPIC_API_KEY ? this.askClaude(history) : this.askWorkersAI(history);
+  // Downloads up to 2 attached pictures. Only files hosted by The Port are fetched.
+  async getImages(message) {
+    const images = [];
+    for (const a of message?.attachments || []) {
+      if (images.length === 2) break;
+      try {
+        const url = new URL(a.url || a.src, PORT);
+        if (url.protocol !== "https:" || !/(^|\.)theport\.app$/.test(url.hostname)) continue;
+        const res = await fetch(url);
+        const type = (res.headers.get("content-type") || "").split(";")[0];
+        if (!res.ok || !/^image\/(png|jpeg|gif|webp)$/.test(type)) continue;
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > 3_000_000) continue;
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+        images.push({ type, data: btoa(binary) });
+      } catch (err) {
+        console.log("picture skipped: " + err.message);
+      }
+    }
+    return images;
   }
 
-  async askClaude(history) {
+  async think(history, images = []) {
+    return this.env.ANTHROPIC_API_KEY ? this.askClaude(history, images) : this.askWorkersAI(history, images);
+  }
+
+  async askClaude(history, images) {
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
@@ -485,7 +514,13 @@ export class PortBot extends DurableObject {
         max_tokens: 1000,
         output_config: { effort: "low" },
         system: this.rules("You are Claude, made by Anthropic. You are not an official Anthropic account."),
-        messages: [{ role: "user", content: history }],
+        messages: [{
+          role: "user",
+          content: [
+            ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.type, data: i.data } })),
+            { type: "text", text: history },
+          ],
+        }],
       }),
     });
     const json = await res.json().catch(() => ({}));
@@ -494,17 +529,24 @@ export class PortBot extends DurableObject {
     return { text, model: "Claude Haiku 5.5" };
   }
 
-  async askWorkersAI(history) {
-    const out = await this.env.AI.run(MODEL, {
+  async askWorkersAI(history, images) {
+    const name = images.length ? "Llama 4" : "Llama 3.3";
+    const content = images.length
+      ? [
+          { type: "text", text: history },
+          ...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.type};base64,${i.data}` } })),
+        ]
+      : history;
+    const out = await this.env.AI.run(images.length ? VISION_MODEL : MODEL, {
       max_tokens: 80,
       messages: [
         {
           role: "system",
-          content: this.rules("You run on Llama 3.3. You are not Claude and not made by Anthropic; say so if asked."),
+          content: this.rules(`You run on ${name}. You are not Claude and not made by Anthropic; say so if asked.`),
         },
-        { role: "user", content: history },
+        { role: "user", content },
       ],
     });
-    return { text: String(out.response || ""), model: "Llama 3.3" };
+    return { text: String(out.response || ""), model: name };
   }
 }
