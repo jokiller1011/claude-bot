@@ -384,12 +384,15 @@ export class PortBot extends DurableObject {
 
     // Pictures on this message, or else on the same person's message just before it
     const previous = list.filter((m) => BigInt(m.id) < BigInt(mention.id)).pop();
+    this.imageNote = "";
     let images = await this.getImages(mention);
     if (!images.length && previous?.author?.id === mention.author?.id) images = await this.getImages(previous);
 
     let text, model;
     try {
-      ({ text, model } = await this.think(history, images));
+      // Don't let the AI guess about a picture it couldn't open
+      const note = this.imageNote ? "\n(A picture was attached but you could not open it. Say so.)" : "";
+      ({ text, model } = await this.think(history + note, images));
     } catch (err) {
       // Tell the chat the bot reached The Port but not the AI (at most once per 10 minutes)
       const lastNotice = (await store.get("lastNotice")) || 0;
@@ -426,7 +429,8 @@ export class PortBot extends DurableObject {
       await store.put("sent", [...sent, now]);
     }
     await store.put(key, newest);
-    return clean ? "replied" : "AI returned nothing";
+    const seen = images.length ? ` with ${images.length} picture(s)` : this.imageNote ? `, ${this.imageNote}` : "";
+    return clean ? "replied" + seen : "AI returned nothing";
   }
 
   async login() {
@@ -482,16 +486,19 @@ export class PortBot extends DurableObject {
       try {
         const url = new URL(a.url || a.src, PORT);
         if (url.protocol !== "https:" || !/(^|\.)theport\.app$/.test(url.hostname)) continue;
-        const res = await fetch(url);
-        const type = (res.headers.get("content-type") || "").split(";")[0];
-        if (!res.ok || !/^image\/(png|jpeg|gif|webp)$/.test(type)) continue;
+        const res = await fetch(url, { headers: { Origin: PORT, Referer: PORT + "/", "User-Agent": "Mozilla/5.0" } });
+        // The Port lists the type as "mime" on each attachment
+        const type = a.mime || (res.headers.get("content-type") || "").split(";")[0];
+        if (!/^image\/(png|jpeg|gif|webp)$/.test(type)) continue;
+        if (!res.ok) throw new Error("download returned " + res.status);
         const bytes = new Uint8Array(await res.arrayBuffer());
-        if (bytes.length > 3_000_000) continue;
+        if (bytes.length > 3_000_000) throw new Error("file is over 3 MB");
         let binary = "";
         for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
         images.push({ type, data: btoa(binary) });
       } catch (err) {
-        console.log("picture skipped: " + err.message);
+        this.imageNote = "picture skipped: " + err.message;
+        console.log(this.imageNote);
       }
     }
     return images;
