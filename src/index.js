@@ -7,7 +7,7 @@ const ON_MINUTES = 15;
 const OFF_MINUTES = 5;
 const MAX_JOINS_PER_DAY = 10;
 const VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"; // used when there is a picture
-const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 
 // Times in the status are shown in US Central time
 const clock = (ms) =>
