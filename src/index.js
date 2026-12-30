@@ -8,6 +8,7 @@ const OFF_MINUTES = 5;
 const MAX_JOINS_PER_DAY = 10;
 const VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"; // used when there is a picture
 const MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+const IMAGE_GEN = "@cf/black-forest-labs/flux-2-klein-9b"
 
 // Times in the status are shown in US Central time
 const clock = (ms) =>
