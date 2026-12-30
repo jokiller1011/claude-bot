@@ -416,9 +416,6 @@ export class PortBot extends DurableObject {
 
     const clean = text
       .replace(/\(unofficial AI bot[^)]*\)|\(AI bot[^)]*\)/gi, "")
-      .replace(/(https?:\/\/|www\.)\S+/gi, "[link removed]")
-      .replace(/\b[\w-]+\.(com|net|org|app|dev|io|xyz|gg)\b\S*/gi, "[link removed]")
-      .replace(/@(everyone|here)\b/gi, "$1")
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 200);
@@ -538,7 +535,7 @@ export class PortBot extends DurableObject {
   }
 
   async askWorkersAI(history, images) {
-    const name = images.length ? "Llama 4" : "Llama 3.3";
+    const name = images.length ? "Llama 4" : "Llama 4";
     const content = images.length
       ? [
           { type: "text", text: history },
